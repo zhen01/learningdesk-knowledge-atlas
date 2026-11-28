@@ -51,3 +51,17 @@ def link(c,p):
     return {"ok":True}
 def pending(c):
     return state(c)["topics"]
+
+def map_status(c):
+    return {t["concept"]:t["status"] for t in state(c)["topics"] if t["concept"] and t["status"]!="untested"}
+
+def review(c,p):
+    """Codex reviews a written answer against its question and rubric."""
+    t=p.get("topic"); answer=p.get("response"); feedback=p.get("feedback"); level=p.get("level")
+    row=next((r for r in BANK if r[0]==t),None)
+    if not row or not isinstance(answer,str) or not answer.strip() or not isinstance(feedback,str) or not feedback.strip() or type(level) is not int or not 0<=level<=5:
+        raise ValueError("Invalid review.")
+    c.execute("BEGIN IMMEDIATE")
+    linked=concept(c,t)
+    if not linked:raise ValueError("Link a source-indexed concept before applying a mastery review.")
+    return living.assess(c,{"concept":linked[0],"level":level,"response":answer,"feedback":feedback},"codex")
