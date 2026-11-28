@@ -336,6 +336,7 @@ def snapshot():
             "documents":rows(c,"SELECT id,name,created,status,error,(SELECT count(*) FROM sections s WHERE s.document=d.id) AS sections,(SELECT count(*) FROM processed p WHERE p.document=d.id) AS indexed,(SELECT count(*) FROM chapter_done p WHERE p.document=d.id) AS chapters_done FROM documents d ORDER BY created DESC"),
             "nodes":rows(c,"SELECT * FROM nodes ORDER BY name"),
             "concept_evidence":living.state(c),
+            "radar_status":radar.map_status(c),
             "placements":rows(c,"SELECT * FROM placements"),
             "sources":rows(c,"SELECT s.*,d.name AS document_name FROM sources s JOIN documents d ON s.document=d.id"),
             "connections":rows(c,"SELECT * FROM connections"),
@@ -600,6 +601,7 @@ def main():
     sub.add_parser("later")
     sub.add_parser("goals")
     sub.add_parser("radar-pending")
+    rr=sub.add_parser("radar-review");rr.add_argument("file")
     sub.add_parser("assessment-pending")
     review=sub.add_parser("assessment-apply");review.add_argument("file")
     curricula=sub.add_parser("curriculum-apply");curricula.add_argument("file")
@@ -620,6 +622,8 @@ def main():
         INBOX.mkdir(exist_ok=True)
         for p in [Path(x) for x in args.paths] or sorted(INBOX.iterdir()):
             if p.is_file() and p.suffix.lower() in EXT: print(f"{ingest(p)}  {p.name}")
+    elif args.cmd=="radar-review":
+        with db() as c:radar.review(c,json.loads(Path(args.file).read_text(encoding="utf-8")))
     elif args.cmd=="radar-pending":
         with db() as c:print(json.dumps(radar.pending(c),ensure_ascii=False,indent=2))
     elif args.cmd=="assessment-pending":
