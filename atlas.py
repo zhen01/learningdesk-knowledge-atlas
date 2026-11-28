@@ -14,6 +14,7 @@ import shape
 import study
 import practice
 import later
+import living
 import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,6 +72,9 @@ def db():
     practice.schema(conn)
     later.schema(conn)
     shape.schema(conn)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='concept_evidence'").fetchone():
+        backup_db(conn, "before-living-atlas")
+    living.schema(conn)
     return conn
 
 def backup_db(conn, reason="manual"):
@@ -329,6 +333,7 @@ def snapshot():
         return {
             "documents":rows(c,"SELECT id,name,created,status,error,(SELECT count(*) FROM sections s WHERE s.document=d.id) AS sections,(SELECT count(*) FROM processed p WHERE p.document=d.id) AS indexed,(SELECT count(*) FROM chapter_done p WHERE p.document=d.id) AS chapters_done FROM documents d ORDER BY created DESC"),
             "nodes":rows(c,"SELECT * FROM nodes ORDER BY name"),
+            "concept_evidence":living.state(c),
             "placements":rows(c,"SELECT * FROM placements"),
             "sources":rows(c,"SELECT s.*,d.name AS document_name FROM sources s JOIN documents d ON s.document=d.id"),
             "connections":rows(c,"SELECT * FROM connections"),
@@ -514,13 +519,13 @@ class Handler(BaseHTTPRequestHandler):
             if p.suffix.lower() in {".md",".markdown",".txt",".html",".htm"}: typ="text/plain; charset=utf-8"
             disposition="inline" if p.suffix.lower() in ({".pdf"}|MEDIA) else "attachment"
             return self.send_file(p,typ,disposition)
-        if u.path in ("/","/workspace","/shape.js","/shape.css","/app.js","/style.css","/reader.js","/graph.js","/upgrade.css","/library.js","/study.js","/study.css","/practice.js","/practice.css","/gallery.js","/gallery.css","/later.js","/later.css","/macos.css"):
+        if u.path in ("/","/workspace","/shape.js","/shape.css","/app.js","/style.css","/reader.js","/graph.js","/upgrade.css","/library.js","/study.js","/study.css","/practice.js","/practice.css","/gallery.js","/gallery.css","/later.js","/later.css","/macos.css","/living.js"):
             name="shape.html" if u.path=="/" else "index.html" if u.path=="/workspace" else u.path[1:]
             return self.send((ROOT/"web"/name).read_bytes(),mimetypes.guess_type(name)[0]+"; charset=utf-8")
         self.send({"error":"Not found"},status=404)
     def do_POST(self):
         action=urlparse(self.path).path
-        if not self.valid_host() or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or action not in ("/api/shape","/api/import","/api/highlight","/api/position","/api/collection","/api/transcript","/api/media-position","/api/study","/api/flashcards","/api/practice","/api/later"):
+        if not self.valid_host() or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or action not in ("/api/shape","/api/import","/api/highlight","/api/position","/api/collection","/api/transcript","/api/media-position","/api/study","/api/flashcards","/api/practice","/api/later","/api/concept-assess"):
             return self.send({"error":"Request rejected"},status=403)
         try:
             length=int(self.headers.get("Content-Length","0"))
@@ -528,6 +533,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<length<=(25_000_000 if action=="/api/transcript" else 12000000 if action=="/api/flashcards" else 1000000):
                     raise ValueError("Invalid request size.")
                 payload=json.loads(self.rfile.read(length))
+                if action=="/api/concept-assess":
+                    with db() as c:return self.send(living.assess(c,payload))
                 if action=="/api/shape":
                     with db() as c:return self.send(shape.change(c,payload))
                 if action=="/api/later":
@@ -583,6 +590,8 @@ def main():
     sub.add_parser("roadmap-pending")
     sub.add_parser("later")
     sub.add_parser("goals")
+    sub.add_parser("assessment-pending")
+    review=sub.add_parser("assessment-apply");review.add_argument("file")
     curricula=sub.add_parser("curriculum-apply");curricula.add_argument("file")
     roadmap_context=sub.add_parser("roadmap-context");roadmap_context.add_argument("document")
     roadmap_apply=sub.add_parser("roadmap-apply");roadmap_apply.add_argument("file")
@@ -601,6 +610,10 @@ def main():
         INBOX.mkdir(exist_ok=True)
         for p in [Path(x) for x in args.paths] or sorted(INBOX.iterdir()):
             if p.is_file() and p.suffix.lower() in EXT: print(f"{ingest(p)}  {p.name}")
+    elif args.cmd=="assessment-pending":
+        with db() as c:print(json.dumps(living.pending(c),ensure_ascii=False,indent=2))
+    elif args.cmd=="assessment-apply":
+        with db() as c:living.review(c,json.loads(Path(args.file).read_text(encoding="utf-8")))
     elif args.cmd=="goals":
         with db() as c:print(json.dumps(shape.state(c),ensure_ascii=False))
     elif args.cmd=="curriculum-apply":
