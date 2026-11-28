@@ -17,6 +17,7 @@ CODE = (
     "practice.py", "web/practice.js", "web/practice.css",
     "web/gallery.js", "web/gallery.css",
     "later.py", "web/later.js", "web/later.css",
+    "living.py","radar.py","web/living.js","web/radar.js","test_radar.py",
     "web/macos.css","shape.py","web/shape.js","web/shape.html","web/shape.css",
 )
 
