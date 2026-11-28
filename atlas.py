@@ -15,6 +15,7 @@ import study
 import practice
 import later
 import living
+import radar
 import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -75,6 +76,7 @@ def db():
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='concept_evidence'").fetchone():
         backup_db(conn, "before-living-atlas")
     living.schema(conn)
+    radar.schema(conn)
     return conn
 
 def backup_db(conn, reason="manual"):
@@ -473,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
         u=urlparse(self.path)
         if u.path=="/api/shape":
             with db() as c:return self.send(shape.state(c))
+        if u.path=="/api/radar":
+            with db() as c:return self.send(radar.state(c))
         if u.path=="/api/atlas":
             return self.send(snapshot())
         if u.path=="/api/later":
@@ -519,13 +523,13 @@ class Handler(BaseHTTPRequestHandler):
             if p.suffix.lower() in {".md",".markdown",".txt",".html",".htm"}: typ="text/plain; charset=utf-8"
             disposition="inline" if p.suffix.lower() in ({".pdf"}|MEDIA) else "attachment"
             return self.send_file(p,typ,disposition)
-        if u.path in ("/","/workspace","/shape.js","/shape.css","/app.js","/style.css","/reader.js","/graph.js","/upgrade.css","/library.js","/study.js","/study.css","/practice.js","/practice.css","/gallery.js","/gallery.css","/later.js","/later.css","/macos.css","/living.js"):
+        if u.path in ("/","/workspace","/shape.js","/shape.css","/app.js","/style.css","/reader.js","/graph.js","/upgrade.css","/library.js","/study.js","/study.css","/practice.js","/practice.css","/gallery.js","/gallery.css","/later.js","/later.css","/macos.css","/living.js","/radar.js"):
             name="shape.html" if u.path=="/" else "index.html" if u.path=="/workspace" else u.path[1:]
             return self.send((ROOT/"web"/name).read_bytes(),mimetypes.guess_type(name)[0]+"; charset=utf-8")
         self.send({"error":"Not found"},status=404)
     def do_POST(self):
         action=urlparse(self.path).path
-        if not self.valid_host() or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or action not in ("/api/shape","/api/import","/api/highlight","/api/position","/api/collection","/api/transcript","/api/media-position","/api/study","/api/flashcards","/api/practice","/api/later","/api/concept-assess"):
+        if not self.valid_host() or self.headers.get("Origin")!=f"http://127.0.0.1:{self.server.server_port}" or action not in ("/api/shape","/api/import","/api/highlight","/api/position","/api/collection","/api/transcript","/api/media-position","/api/study","/api/flashcards","/api/practice","/api/later","/api/concept-assess","/api/radar"):
             return self.send({"error":"Request rejected"},status=403)
         try:
             length=int(self.headers.get("Content-Length","0"))
@@ -533,6 +537,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<length<=(25_000_000 if action=="/api/transcript" else 12000000 if action=="/api/flashcards" else 1000000):
                     raise ValueError("Invalid request size.")
                 payload=json.loads(self.rfile.read(length))
+                if action=="/api/radar":
+                    with db() as c:
+                        if payload.get("action")=="answer":return self.send(radar.answer(c,payload))
+                        if payload.get("action")=="link":return self.send(radar.link(c,payload))
+                        raise ValueError("Unknown radar action.")
                 if action=="/api/concept-assess":
                     with db() as c:return self.send(living.assess(c,payload))
                 if action=="/api/shape":
@@ -590,6 +599,7 @@ def main():
     sub.add_parser("roadmap-pending")
     sub.add_parser("later")
     sub.add_parser("goals")
+    sub.add_parser("radar-pending")
     sub.add_parser("assessment-pending")
     review=sub.add_parser("assessment-apply");review.add_argument("file")
     curricula=sub.add_parser("curriculum-apply");curricula.add_argument("file")
@@ -610,6 +620,8 @@ def main():
         INBOX.mkdir(exist_ok=True)
         for p in [Path(x) for x in args.paths] or sorted(INBOX.iterdir()):
             if p.is_file() and p.suffix.lower() in EXT: print(f"{ingest(p)}  {p.name}")
+    elif args.cmd=="radar-pending":
+        with db() as c:print(json.dumps(radar.pending(c),ensure_ascii=False,indent=2))
     elif args.cmd=="assessment-pending":
         with db() as c:print(json.dumps(living.pending(c),ensure_ascii=False,indent=2))
     elif args.cmd=="assessment-apply":
